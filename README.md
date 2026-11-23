@@ -137,7 +137,7 @@ Run `sycros` with nothing after it. It opens one centred panel in your terminal 
 Enter, Esc = back):
 
 ```
-                    ╭──────────────── sycrOS 0.3.2 ────────────────╮
+                    ╭──────────────── sycrOS 0.3.3 ────────────────╮
                     │        SanDisk 3.2Gen1  57.3 GB  sdb         │
                     │   ██████████████████████████░░░░░░░░░░░░░░   │
                     │   ■ sycrOS 23.3 GB  ■ boot 32.0 MB           │
@@ -201,6 +201,29 @@ disk needs the extra flag `--internal`.
 
 After `init` you can also drag ISO files into the `Windows`, `Linux` or `Tools` folders
 yourself. sycrOS only needs to be used for macOS images.
+
+### Format a disk or SSD as exFAT (for Mac, Windows and Linux)
+
+FAT32 works everywhere, but a single file can be at most 4 GB, so a big video or a Windows ISO
+does not fit. **exFAT** has no such limit and is read by macOS, Windows and Linux. Choose
+**Format a disk as exFAT (Mac, Windows, Linux)** in the app, or run:
+
+```bash
+sycros format /dev/sdc --label Storage       # Linux; Mac: /dev/disk4; Windows: the disk number, e.g. 2
+```
+
+- The whole disk becomes **one** exFAT disk with the name you choose (up to 11 characters). It
+  is a plain data disk: no boot files, no macOS space. To make a stick that boots, use **Prepare a USB stick**.
+- **This erases everything on the disk.** It asks you to type the exact disk name (such as `ERASE sdc`), shows
+  the model, size and what is on it first, and has the same protections as everything else: the disk your
+  system runs from is refused, and an internal disk, or one that seems to hold a computer's system, needs `--internal`.
+- Works on USB sticks, USB SSDs and SD cards. Disks of 64 MB or more.
+- It checks the new file system when it is done, and Linux's own exFAT checker agrees (tested).
+  A 4.5 GB file was written to a disk made this way (on Linux, with an image file).
+- exFAT opens on macOS (all recent versions), Windows (Vista SP1 and newer) and Linux (kernel 5.7 and newer,
+  that is Ubuntu 22.04 and later; older ones need the `exfatprogs` package).
+- Some old TVs, car radios and game consoles read FAT32 only. Check what the device supports first.
+- For a Mac-only disk that Time Machine can use, Apple's own formats are better; this is for sharing between systems.
 
 ### Check this computer
 
@@ -299,6 +322,7 @@ so the Mac firmware treats it like a stick made with `createinstallmedia`.
 - **Check this computer** was run for real on one Linux laptop only (battery, processor, graphics, disk sizes). The memory-stick and NVMe-health reading is tested with made-up data, because those need admin rights. The Windows and Mac readers are tested with made-up answers and have never run on a real Windows or Mac computer (the Windows test machine on GitHub runs the Windows one for a real answer).
 - The Linux ARM program is built on GitHub's ARM machine, but has never been run by me on a real ARM computer.
 - To change the macOS space of a stick, you still have to prepare it again (this erases it).
+- **Format a disk as exFAT** was tested on image files on Linux (checked by Linux's exFAT checker, and a 4.5 GB file was written to one). On a real disk, and on real Windows and Mac computers, it is only run by GitHub's virtual machines, never by me on real hardware.
 - 4K-sector "native" disks are not supported (normal USB sticks use 512-byte sectors).
 
 ## Tests

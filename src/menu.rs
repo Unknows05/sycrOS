@@ -34,6 +34,7 @@ pub fn run() -> Result<()> {
         ("Safely remove a stick", eject_stick),
         ("Upgrade the boot files of a stick", upgrade_stick),
         ("Check this computer (battery, parts, disks)", || run_cmd(Cmd::Check)),
+        ("Format a disk as exFAT (Mac, Windows, Linux)", format_disk),
         ("Check a file (writes nothing)", check_files),
     ];
     if !hosts::IS_WIN {
@@ -202,6 +203,25 @@ fn show_stick() -> Result<()> {
 fn eject_stick() -> Result<()> {
     let (disk, internal) = pick_disk("Which stick?", true)?;
     run_cmd(Cmd::Eject { disk, internal })
+}
+
+/// Name for a new exFAT disk; asks again until every system would accept it.
+fn ask_disk_name() -> Result<String> {
+    loop {
+        let name: String = Input::with_theme(&theme()).with_prompt("Name of the disk (up to 11 characters)").default("Storage".into()).interact_text()?;
+        match crate::check_label(&name) {
+            Ok(()) => return Ok(name),
+            Err(e) => println!("  {e}"),
+        }
+    }
+}
+
+fn format_disk() -> Result<()> {
+    println!("\n  This makes the whole disk ONE exFAT disk: Mac, Windows and Linux can all use it,");
+    println!("  and files can be bigger than 4 GB (FAT32 cannot). Everything on it is erased.");
+    let (disk, internal) = pick_disk("Which disk? (it will be ERASED)", true)?;
+    let label = ask_disk_name()?;
+    run_cmd(Cmd::Format { disk, label, size: None, yes: false, internal })
 }
 
 fn upgrade_stick() -> Result<()> {

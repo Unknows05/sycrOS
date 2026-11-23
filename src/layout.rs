@@ -35,6 +35,8 @@ const OLD_EFI_NAME: &str = "VTOYEFI";
 // anything else ("NOT a standard Ventoy device"), and it cannot be changed without rebuilding
 // and re-signing that program. Only the partition's name in the GPT is ours to choose.
 const MIN_DATA: u64 = 256 * MIB;
+/// The smallest disk that `format_exfat_disk` accepts.
+const MIN_FORMAT: u64 = 64 * MIB;
 
 /// A USB disk (by id) or an image file, ready for raw access.
 pub struct Disk {
@@ -277,7 +279,12 @@ pub fn init(disk: &mut Disk, engine: &Engine, mac_space: u64, label: &str, verbo
     raw.flush();
 
     log("  formatting ISO partition (exFAT) ...".into());
-    let p1_bytes = (p1_last - p1_first + 1) * SECTOR;
+    format_first_partition(disk, Some(engine), label, p1_first, (p1_last - p1_first + 1) * SECTOR)?;
+    Ok(g)
+}
+
+/// Format partition 1 as exFAT: on a real disk, or inside an image file.
+fn format_first_partition(disk: &mut Disk, engine: Option<&Engine>, label: &str, p1_first: u64, p1_bytes: u64) -> Result<()> {
     if disk.is_image {
         if hosts::IS_MAC {
             let dev = hosts::attach_image(&disk.name).ok_or("could not attach the image with hdiutil")?;
@@ -302,6 +309,46 @@ pub fn init(disk: &mut Disk, engine: &Engine, mac_space: u64, label: &str, verbo
         disk.raw = Target::open(&info.path, info.size, false, false)?;
         hosts::reread_partitions(&info);
         hosts::format_exfat(engine, &info, 1, label)?;
+    }
+    Ok(())
+}
+
+/// Make the whole disk ONE exFAT disk that Mac, Windows and Linux can all open. Files can be bigger than
+/// FAT32's 4 GB limit. ERASES everything on it. No boot files, no macOS space: a plain data disk.
+pub fn format_exfat_disk(disk: &mut Disk, engine: Option<&Engine>, label: &str, verbose: bool) -> Result<Gpt> {
+    let total = disk.raw.sectors();
+    let first = ALIGN;
+    let end = (total.saturating_sub(34) / ALIGN) * ALIGN; // the partition ends on a 1 MiB boundary
+    if end <= first || (end - first) * SECTOR < MIN_FORMAT {
+        return Err(format!("This disk is too small ({}): at least {} are needed.", human(disk.raw.size), human(MIN_FORMAT)).into());
+    }
+    let last = end - 1;
+    if verbose {
+        crate::ui::say(format!("Formatting {} ({}) as exFAT ...", disk.name, human(disk.raw.size)));
+    }
+    if let Some(info) = &disk.info {
+        hosts::release_disk(info, true)?;
+    }
+    let raw = &mut disk.raw;
+    // wipe old tables and file system marks at both ends
+    raw.zero(0, 2 * MIB)?;
+    raw.zero((total - ALIGN) * SECTOR, ALIGN * SECTOR)?;
+    let mut mbr = [0u8; 512];
+    mbr[446..462].copy_from_slice(&gpt::protective_mbr_entry(total));
+    mbr[510] = 0x55;
+    mbr[511] = 0xAA;
+    raw.write_at(0, &mbr)?;
+    let mut g = Gpt::new(total);
+    g.add(Partition::new(gpt::MS_BASIC_DATA, first, last, 0, label), Some(1))?;
+    g.write(raw)?;
+    raw.flush();
+
+    format_first_partition(disk, engine, label, first, (last - first + 1) * SECTOR)?;
+
+    // The new file system must be there before we say it worked.
+    let head = disk.raw.read_at(first * SECTOR, 512)?;
+    if &head[3..11] != b"EXFAT   " {
+        return Err("The disk was formatted, but the new file system was not found on it. Try again, or try another disk.".into());
     }
     Ok(g)
 }

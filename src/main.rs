@@ -20,6 +20,7 @@ examples:
   sycros status /dev/sdb --files
   sycros remove /dev/sdb --slot 3               delete a macOS slot
   sycros eject /dev/sdb                         safely remove the stick
+  sycros format /dev/sdc --label Storage        make a disk/SSD exFAT: Mac, Windows, Linux (ERASES IT)
   sycros upgrade /dev/sdb                       newest boot files on an old stick (files stay)
   sycros update                                 update sycrOS to the newest version
   sycros inspect Tahoe.iso                      what sycrOS sees inside a file
@@ -103,6 +104,22 @@ pub(crate) enum Cmd {
         #[arg(long)]
         internal: bool,
     },
+    /// Format a whole disk or SSD as exFAT, so Mac, Windows and Linux can all use it (ERASES it)
+    Format {
+        disk: String,
+        /// Name of the disk (1-11 characters)
+        #[arg(long, default_value = "Storage")]
+        label: String,
+        /// Create a new image file of this size instead, e.g. 4G
+        #[arg(long, value_parser = parse_size)]
+        size: Option<u64>,
+        /// Do not ask for confirmation
+        #[arg(long)]
+        yes: bool,
+        /// Allow an internal disk, or one that seems to hold a computer's system
+        #[arg(long)]
+        internal: bool,
+    },
     /// Safely remove a stick: finish writing, then it can be unplugged
     Eject {
         disk: String,
@@ -156,6 +173,15 @@ pub(crate) fn parse_size(text: &str) -> std::result::Result<u64, String> {
     };
     let v: f64 = num.trim().parse().map_err(|_| format!("bad size: {text} (use e.g. 32G or 500M)"))?;
     Ok((v * mult as f64) as u64)
+}
+
+/// A disk name that every system accepts: 1 to 11 characters, none of the ones Windows forbids.
+pub(crate) fn check_label(label: &str) -> Result<()> {
+    let n = label.chars().count();
+    if n == 0 || n > 11 || label.chars().any(|c| c.is_control() || "\\/:*?\"<>|'".contains(c)) {
+        return Err("The name must be 1 to 11 characters, without  \\ / : * ? \" < > | '".into());
+    }
+    Ok(())
 }
 
 /// Safety checks first (wrong disk?), then admin rights.
@@ -231,9 +257,7 @@ pub(crate) fn run_cmd(cmd: Cmd) -> Result<()> {
         }
 
         Cmd::Init { disk, mac_space, size, label, yes, internal } => {
-            if label.is_empty() || label.chars().count() > 11 {
-                return Err("--label must be 1 to 11 characters (exFAT limit)".into());
-            }
+            check_label(&label)?;
             need_admin(&disk, internal)?;
             let eng = engine::get_engine(false, None, false)?;
             if size.is_some() && Path::new(&disk).exists() {
@@ -266,6 +290,38 @@ pub(crate) fn run_cmd(cmd: Cmd) -> Result<()> {
                 ui::say(format!("ISO files go in: {}  (folders Windows / Linux / Tools)", r.display()));
             }
             ui::say("Next: sycros add <disk> <file.iso|file.dmg> ...");
+        }
+
+        Cmd::Format { disk, label, size, yes, internal } => {
+            check_label(&label)?;
+            need_admin(&disk, internal)?;
+            // The boot files' formatter is only needed on a Linux computer that has no mkfs.exfat.
+            let eng = if hosts::exfat_tool_missing() { Some(engine::get_engine(false, None, false)?) } else { None };
+            if size.is_some() && Path::new(&disk).exists() {
+                confirm(&format!("{disk} exists and will be replaced."), yes)?;
+            }
+            let mut d = layout::Disk::open(&disk, size, true, internal)?;
+            if let Some(info) = &d.info {
+                confirm_erase(
+                    &format!(
+                        "\nALL DATA on {} ({}, {}) will be ERASED.\nNow on it: {}\nIt becomes ONE exFAT disk named {label}.",
+                        d.name,
+                        human(d.raw.size),
+                        info.model,
+                        hosts::describe(&info.parts)
+                    ),
+                    &info.id,
+                    yes,
+                )?;
+            } else if size.is_none() {
+                confirm_erase(&format!("\nThe file {disk} ({}) will be OVERWRITTEN.", human(d.raw.size)), "file", yes)?;
+            }
+            layout::format_exfat_disk(&mut d, eng.as_ref(), &label, true)?;
+            ui::say(format!("\nDone. {} is now one exFAT disk named {label}.", d.name));
+            ui::say("Mac, Windows and Linux can all open it, and files can be bigger than 4 GB.");
+            if !d.is_image {
+                ui::say(format!("Before unplugging it, use: sycros eject {disk}"));
+            }
         }
 
         Cmd::Add { disk, files, os_kind, name, workdir, internal } => {

@@ -469,20 +469,25 @@ pub fn exfat_cluster_sectors(disk_size: u64) -> u64 {
     if disk_size > 32 << 30 { 256 } else { 64 }
 }
 
-fn linux_mkfs(engine: &Engine, target: &str, label: &str, cluster_sectors: u64) -> Result<()> {
+/// True on Linux when this computer has no exFAT formatter of its own (then the boot files' one is needed).
+pub fn exfat_tool_missing() -> bool {
+    IS_LINUX && which("mkfs.exfat").is_none()
+}
+
+fn linux_mkfs(engine: Option<&Engine>, target: &str, label: &str, cluster_sectors: u64) -> Result<()> {
     if which("mkfs.exfat").is_some() {
         let c = (cluster_sectors * 512).to_string();
         if quiet(&["mkfs.exfat", "-n", label, "-c", &c, target]) {
             return Ok(());
         }
     }
-    let mk = engine.mkexfatfs().ok_or("no exFAT formatter found. Install exfatprogs (mkfs.exfat).")?;
+    let mk = engine.and_then(|e| e.mkexfatfs()).ok_or("Could not format as exFAT: mkfs.exfat is missing or failed. Install exfatprogs.")?;
     run(&[&mk.to_string_lossy(), "-n", label, "-s", &cluster_sectors.to_string(), target], true)?;
     Ok(())
 }
 
 /// Format partition `n` of a real disk as exFAT.
-pub fn format_exfat(engine: &Engine, disk: &DiskInfo, n: usize, label: &str) -> Result<()> {
+pub fn format_exfat(engine: Option<&Engine>, disk: &DiskInfo, n: usize, label: &str) -> Result<()> {
     let cs = exfat_cluster_sectors(disk.size);
     if IS_LINUX {
         let p = part_path(disk, n);
@@ -506,7 +511,7 @@ pub fn format_exfat(engine: &Engine, disk: &DiskInfo, n: usize, label: &str) -> 
 }
 
 /// Format an exFAT partition that lives inside an image file (Linux).
-pub fn format_exfat_image(engine: &Engine, image: &str, offset: u64, length: u64, label: &str, disk_size: u64) -> Result<()> {
+pub fn format_exfat_image(engine: Option<&Engine>, image: &str, offset: u64, length: u64, label: &str, disk_size: u64) -> Result<()> {
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Seek, SeekFrom, Write};
     if !IS_LINUX {

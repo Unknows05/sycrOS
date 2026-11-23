@@ -8,7 +8,7 @@ for Windows/macOS from anywhere stays easy. Downloads go through the system `cur
 - `gpt.rs` - GPT read/write + CRCs, `Guid`, `Disk` trait, `MemDisk` (testable in memory)
 - `rawdisk.rs` - `Target`: sector-safe raw I/O on devices and image files; `human()`, `Progress`
 - `engine.rs` - pinned Ventoy release download + SHA-256 (bump `VENTOY_VERSION`, `URL`, `TARBALL` AND `SHA256` together)
-- `layout.rs` - `Disk::open`, `check_disk` (safety), `init` / `add_mac` / `remove_mac` / `upgrade` (new boot files on an old stick: keeps disk ID at MBR 0x180, signature, table, ISO part, macOS parts) / `status`.
+- `layout.rs` - `Disk::open`, `check_disk` (safety), `init` / `add_mac` / `remove_mac` / `format_exfat_disk` (one GPT partition + exFAT, plain data disk, `sycros format`; engine only needed when Linux has no mkfs.exfat) / `upgrade` (new boot files on an old stick: keeps disk ID at MBR 0x180, signature, table, ISO part, macOS parts) / `status`.
   Partitions 1+2 MUST stay compatible with Ventoy (GPT names are ours: part 1 "sycrOS", part 2 "sycrOS-boot"; old sticks "Ventoy"/"VTOYEFI" still work.
   Part 2's FAT LABEL must stay VTOYEFI and /ventoy/ventoy.json stays in that folder, or the boot program stops or ignores it; 32 MiB part 2,
   attr bit 63, MBR byte 92 = 0x22, core.img at LBA 34, byte 34*512+500 = 0x23)

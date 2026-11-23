@@ -495,3 +495,57 @@ fn upgrade_refuses_a_disk_that_is_not_a_sycros_stick() {
     drop(d);
     assert!(fs::read(&img).unwrap() == junk, "nothing may be written");
 }
+
+/// The engine's formatter is only needed when this computer has no mkfs.exfat of its own.
+fn exfat_formatter() -> Option<Option<engine::Engine>> {
+    if !cfg!(target_os = "linux") || Command::new("sgdisk").arg("--version").output().is_err() {
+        eprintln!("skipped: needs Linux + sgdisk");
+        return None;
+    }
+    if sycros::hosts::exfat_tool_missing() { boot_engine().map(Some) } else { Some(None) }
+}
+
+#[test]
+fn format_makes_one_exfat_disk_that_passes_the_system_checker() {
+    let Some(eng) = exfat_formatter() else { return };
+    let t = TempDir::new("format");
+    let img = t.0.join("disk.img").to_string_lossy().into_owned();
+    {
+        let mut d = layout::Disk::open(&img, Some(300 << 20), true, false).unwrap();
+        layout::format_exfat_disk(&mut d, eng.as_ref(), "Storage", false).unwrap();
+    }
+    let parts = sgdisk_ok(&img);
+    let parts = parts.as_array().unwrap();
+    assert_eq!(parts.len(), 1, "one partition, nothing else");
+    assert_eq!(parts[0]["name"], "Storage");
+    assert_eq!(parts[0]["type"], gpt::MS_BASIC_DATA.to_string());
+    let (start, size) = (parts[0]["start"].as_u64().unwrap(), parts[0]["size"].as_u64().unwrap());
+    assert_eq!((start, (start + size) % 2048), (2048, 0), "starts and ends on 1 MiB");
+    assert!((300u64 << 20) / 512 - (start + size) < 2048 + 34, "nearly the whole disk is used");
+
+    let data = fs::read(&img).unwrap();
+    assert!(data[..440].iter().all(|b| *b == 0), "no boot code: a plain data disk");
+    assert_eq!((data[450], &data[510..512]), (0xEE, &[0x55u8, 0xAA][..]));
+    let p = start as usize * 512;
+    assert_eq!(&data[p + 3..p + 11], b"EXFAT   ");
+
+    // the system's own checker must agree (exfatprogs), when it is installed
+    if Command::new("fsck.exfat").arg("-V").output().is_ok() {
+        let part = t.file("part.img", &data[p..p + size as usize * 512]);
+        let out = Command::new("fsck.exfat").arg(&part).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && said.contains("clean"), "fsck.exfat: {said}");
+    }
+}
+
+#[test]
+fn format_refuses_a_disk_that_is_too_small_and_writes_nothing() {
+    let Some(eng) = exfat_formatter() else { return };
+    let t = TempDir::new("format-small");
+    let img = t.file("tiny.img", &vec![0x5Au8; 16 << 20]);
+    let mut d = layout::Disk::open(&img, None, true, false).unwrap();
+    let e = layout::format_exfat_disk(&mut d, eng.as_ref(), "Storage", false).unwrap_err();
+    assert!(e.to_string().contains("too small"), "{e}");
+    drop(d);
+    assert!(fs::read(&img).unwrap().iter().all(|b| *b == 0x5A), "nothing may be written");
+}

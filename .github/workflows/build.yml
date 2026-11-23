@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: sudo apt-get update && sudo apt-get install -y gdisk
+      - run: sudo apt-get update && sudo apt-get install -y gdisk exfatprogs
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --release
 
@@ -105,6 +105,22 @@ jobs:
           if (Select-String -Quiet 'Install macOS Test' status2.txt) { throw 'macOS section not removed' }
           & $B eject $n --internal
           Get-Partition -DiskNumber $n | Format-Table PartitionNumber, Size, Type, DriveLetter
+      - name: Real Windows test - format a virtual disk as exFAT
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $B = "$PWD\target\release\sycros.exe"
+          Set-Location $env:RUNNER_TEMP
+          $vhd = "$env:RUNNER_TEMP\storage.vhd"
+          "create vdisk file=`"$vhd`" maximum=1024 type=expandable`nattach vdisk" | Set-Content dp2.txt
+          diskpart /s dp2.txt
+          $n = (Get-DiskImage -ImagePath $vhd | Get-Disk).Number
+          & $B format $n --label TESTDISK --internal --yes
+          $v = Get-Partition -DiskNumber $n | Get-Volume | Where-Object { $_.FileSystem -eq 'exFAT' }
+          if (-not $v -or $v.FileSystemLabel -ne 'TESTDISK') { throw 'the exFAT disk is missing' }
+          Write-Output "exFAT disk $($v.DriveLetter): $($v.FileSystemLabel), $($v.Size) bytes"
       - shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pkg/sycrOS, dist | Out-Null
@@ -158,6 +174,14 @@ jobs:
           $B status stick.img
           $B status stick.img | grep -q "Install macOS Test"
           $B status stick.img | grep -q "macOS Base System"
+      - name: Real macOS test - format an image as exFAT
+        if: matrix.run
+        run: |
+          B=$PWD/target/${{ matrix.target }}/release/sycros
+          cd "$RUNNER_TEMP"
+          $B format storage.img --size 500M --label TESTDISK --yes
+          dd if=storage.img bs=512 skip=2048 count=1 2>/dev/null | grep -qa EXFAT
+          echo "exFAT found in the image"
       - run: |
           mkdir -p pkg/sycrOS dist
           cp target/${{ matrix.target }}/release/sycros README.md packaging/macos/Start-sycrOS.command pkg/sycrOS/

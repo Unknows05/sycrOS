@@ -47,6 +47,7 @@ enum Action {
     Eject,
     Upgrade,
     SystemCheck,
+    Format,
     Check,
     BuildImage,
     Disks,
@@ -64,6 +65,7 @@ fn home_items(latest: &Option<String>) -> Vec<(String, Action)> {
         ("Safely remove a stick", Action::Eject),
         ("Upgrade the boot files of a stick", Action::Upgrade),
         ("Check this computer (battery, parts, disks)", Action::SystemCheck),
+        ("Format a disk as exFAT (Mac, Windows, Linux)", Action::Format),
         ("Check a file (writes nothing)", Action::Check),
     ]
     .into_iter()
@@ -87,6 +89,7 @@ enum Ask {
     ImagePath,
     ImageSize,
     Files,
+    Label,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -134,6 +137,7 @@ struct Flow {
     no_mac_ok: bool,
     erase_ok: bool,
     path: Option<String>,
+    label: Option<String>,
     size: Option<u64>,
     files: Vec<String>,
     item: Option<String>,
@@ -150,6 +154,7 @@ impl Flow {
             no_mac_ok: false,
             erase_ok: false,
             path: None,
+            label: None,
             size: None,
             files: vec![],
             item: None,
@@ -255,17 +260,7 @@ impl App {
                 }
                 let disk = self.flow.disk.clone().unwrap_or_default();
                 if !self.flow.erase_ok {
-                    let lines = match self.disks.iter().find(|d| d.id == disk) {
-                        Some(d) => vec![
-                            format!("Disk:      {}", d.id),
-                            format!("Model:     {}", d.model),
-                            format!("Size:      {}", human(d.size)),
-                            format!("Now on it: {}", hosts::describe(&d.parts)),
-                            String::new(),
-                            "ALL DATA on this disk will be ERASED.".into(),
-                        ],
-                        None => vec![format!("ALL DATA on {disk} will be ERASED.")],
-                    };
+                    let lines = self.erase_lines(&disk, "");
                     return self.sure(Sure::Erase, "Is this the right disk?", lines, hosts::erase_words(&disk));
                 }
                 let cmd = Cmd::Init { disk, mac_space, size: None, label: "sycrOS".into(), yes: true, internal: self.flow.internal };
@@ -317,6 +312,21 @@ impl App {
                 };
                 self.start("Adding files", cmd);
             }
+            Action::Format => {
+                if !self.have_disk() {
+                    return;
+                }
+                let Some(label) = self.flow.label.clone() else {
+                    return self.ask(Ask::Label, "Storage");
+                };
+                let disk = self.flow.disk.clone().unwrap_or_default();
+                if !self.flow.erase_ok {
+                    let lines = self.erase_lines(&disk, &format!("It becomes ONE exFAT disk named {label}: Mac, Windows and Linux can all use it."));
+                    return self.sure(Sure::Erase, "Is this the right disk?", lines, hosts::erase_words(&disk));
+                }
+                let cmd = Cmd::Format { disk, label, size: None, yes: true, internal: self.flow.internal };
+                self.start("Formatting the disk", cmd);
+            }
             Action::Show => {
                 if self.have_disk() {
                     let disk = self.flow.disk.clone().unwrap_or_default();
@@ -357,6 +367,25 @@ impl App {
             Action::RemoveSection | Action::RemoveFile => self.step_remove(),
             Action::Quit => self.quit = true,
         }
+    }
+
+    /// What the "Is this the right disk?" screen shows about a disk.
+    fn erase_lines(&self, disk: &str, plan: &str) -> Vec<String> {
+        let mut lines = match self.disks.iter().find(|d| d.id == disk) {
+            Some(d) => vec![
+                format!("Disk:      {}", d.id),
+                format!("Model:     {}", d.model),
+                format!("Size:      {}", human(d.size)),
+                format!("Now on it: {}", hosts::describe(&d.parts)),
+                String::new(),
+                "ALL DATA on this disk will be ERASED.".into(),
+            ],
+            None => vec![format!("ALL DATA on {disk} will be ERASED.")],
+        };
+        if !plan.is_empty() {
+            lines.push(plan.to_string());
+        }
+        lines
     }
 
     fn step_remove(&mut self) {
@@ -425,6 +454,10 @@ impl App {
             Ask::ImageSize => match parse_size(&value) {
                 Ok(v) => self.flow.size = Some(v),
                 Err(e) => return set_error(self, e),
+            },
+            Ask::Label => match crate::check_label(value.trim()) {
+                Ok(()) => self.flow.label = Some(value.trim().to_string()),
+                Err(e) => return set_error(self, e.to_string()),
             },
             Ask::ImagePath => {
                 let path = split_paths(&value).into_iter().next().unwrap_or_default();
@@ -654,12 +687,16 @@ fn danger() -> Style {
 }
 
 /// A choice list; the block as a whole sits in the middle of the panel.
-fn list_lines<'a>(items: &[String], sel: usize, width: usize) -> Vec<Line<'a>> {
+fn list_lines<'a>(items: &[String], sel: usize, width: usize, max_rows: usize) -> Vec<Line<'a>> {
     let widest = items.iter().map(|i| i.chars().count()).max().unwrap_or(0) + 2;
     let pad = " ".repeat(width.saturating_sub(widest) / 2);
+    // In a short window only some rows fit: show the ones around the choice.
+    let start = (sel + 1).saturating_sub(max_rows.max(1)).min(items.len().saturating_sub(max_rows.max(1)));
     items
         .iter()
         .enumerate()
+        .skip(start)
+        .take(max_rows.max(1))
         .map(|(i, item)| {
             let text: String = item.chars().take(width.saturating_sub(pad.len() + 2)).collect();
             if i == sel {
@@ -741,7 +778,8 @@ fn view<'a>(app: &App, width: usize, height: usize) -> (String, Vec<Line<'a>>, &
             }
             body.push(Line::raw(""));
             let items: Vec<String> = home_items(&app.latest).iter().map(|(label, _)| label.clone()).collect();
-            body.extend(list_lines(&items, app.home_sel, width));
+            let room = height.saturating_sub(body.len()).max(3);
+            body.extend(list_lines(&items, app.home_sel, width, room));
             (format!(" sycrOS {} ", env!("CARGO_PKG_VERSION")), body, " ↑↓ choose   Enter select   q quit ")
         }
         Screen::PickDisk { sel } => {
@@ -756,7 +794,8 @@ fn view<'a>(app: &App, width: usize, height: usize) -> (String, Vec<Line<'a>>, &
                 body.push(Line::styled("No USB stick found. Plug one in: it will appear here.", dim()).centered());
                 body.push(Line::raw(""));
             }
-            body.extend(list_lines(&items, *sel, width));
+            let room = height.saturating_sub(body.len()).max(3);
+            body.extend(list_lines(&items, *sel, width, room));
             let hidden = not_offered(&app.disks);
             if !hidden.is_empty() {
                 body.push(Line::raw(""));
@@ -776,6 +815,7 @@ fn view<'a>(app: &App, width: usize, height: usize) -> (String, Vec<Line<'a>>, &
                 ),
                 Ask::ImagePath => ("Image file to create", vec!["Name or path of the new file."]),
                 Ask::ImageSize => ("Size of the image", vec!["Same as or smaller than your USB stick."]),
+                Ask::Label => ("Name of the disk", vec!["Up to 11 letters or numbers. Mac, Windows and Linux show this name."]),
                 Ask::Files => ("Which files?", vec!["Drag files into this window, or type their paths.", "Put a space between files."]),
             };
             let mut body: Vec<Line> = help.iter().map(|h| Line::raw(h.to_string()).centered()).collect();
@@ -842,7 +882,7 @@ fn view<'a>(app: &App, width: usize, height: usize) -> (String, Vec<Line<'a>>, &
         }
         Screen::PickItem { title, items, sel } => {
             let names: Vec<String> = items.iter().map(|(label, _)| label.clone()).collect();
-            (format!(" {title} "), list_lines(&names, *sel, width), " ↑↓ choose   Enter select   Esc back ")
+            (format!(" {title} "), list_lines(&names, *sel, width, height.max(3)), " ↑↓ choose   Enter select   Esc back ")
         }
         Screen::Work(w) => view_work(w, app.frame, width, height),
     }
@@ -1203,6 +1243,54 @@ mod tests {
         }
         a.key(KeyCode::Enter, false);
         assert!(matches!(a.pending, Some(Cmd::Upgrade { .. })));
+    }
+
+    /// Formatting asks which disk, then for a name, then the exact words, and only then starts.
+    #[test]
+    fn format_asks_for_a_good_name_and_the_exact_words() {
+        let mut a = app();
+        a.flow = Flow::new(Action::Format);
+        a.step();
+        assert!(matches!(a.screen, Screen::PickDisk { .. }));
+        a.key(KeyCode::Enter, false);
+        assert!(matches!(a.screen, Screen::Ask { kind: Ask::Label, .. }));
+        for _ in 0..7 {
+            a.key(KeyCode::Backspace, false);
+        }
+        for c in "bad:name".chars() {
+            a.key(KeyCode::Char(c), false);
+        }
+        a.key(KeyCode::Enter, false);
+        assert!(matches!(a.screen, Screen::Ask { kind: Ask::Label, .. }), "a name Windows refuses must stay on this screen");
+        for _ in 0..8 {
+            a.key(KeyCode::Backspace, false);
+        }
+        for c in "Photos".chars() {
+            a.key(KeyCode::Char(c), false);
+        }
+        a.key(KeyCode::Enter, false);
+        assert!(matches!(a.screen, Screen::Sure { kind: Sure::Erase, .. }));
+        let text = screen(&a, 90, 30).join("\n");
+        assert!(text.contains("ONE exFAT disk named Photos") && text.contains("ERASE sdb"), "{text}");
+        assert!(a.pending.is_none(), "nothing starts before the words are typed");
+        for c in "ERASE sdb".chars() {
+            a.key(KeyCode::Char(c), false);
+        }
+        a.key(KeyCode::Enter, false);
+        assert!(matches!(&a.pending, Some(Cmd::Format { label, yes: true, .. }) if label == "Photos"));
+    }
+
+    /// Even in the smallest window, with every note showing, the last choice can be reached.
+    #[test]
+    fn the_list_scrolls_in_a_short_window() {
+        let mut a = app();
+        a.admin = false;
+        a.latest = Some("9.9.9".into());
+        a.home_sel = home_items(&a.latest).len() - 1; // Quit
+        let text = screen(&a, MIN_W, MIN_H).join("\n");
+        assert!(text.contains("› Quit"), "{text}");
+        a.home_sel = 0;
+        assert!(screen(&a, MIN_W, MIN_H).join("\n").contains("› Prepare a USB stick"));
     }
 
     #[test]
