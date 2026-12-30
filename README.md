@@ -131,6 +131,69 @@ The first run downloads the boot files (~20 MB, with `curl`) and checks them.
 Offline? Download [`ventoy-1.1.18-linux.tar.gz`](https://github.com/ventoy/Ventoy/releases/tag/v1.1.18) and run
 `sycros engine --tarball <file>`.
 
+## Uninstall
+
+Removing sycrOS from your computer does **not** change your USB sticks. They keep working and keep their files.
+
+### Ubuntu, Debian, Mint
+
+1. Open a terminal.
+2. Type this and press Enter. Type your password when asked (nothing shows while you type it).
+   ```bash
+   sudo apt remove sycros
+   ```
+3. Remove the downloaded files:
+   ```bash
+   rm -rf ~/.cache/sycros
+   sudo rm -rf /root/.cache/sycros
+   ```
+
+### Other Linux
+
+```bash
+sudo rm /usr/local/bin/sycros
+rm -rf ~/.cache/sycros
+sudo rm -rf /root/.cache/sycros
+```
+If you unpacked the `.tar.gz` yourself and never installed it, delete the `sycros` folder you unpacked.
+
+### Windows
+
+1. Close sycrOS.
+2. Open **PowerShell** (press the Windows key, type `powershell`, press Enter).
+3. Copy all of this, paste it into the window and press Enter:
+   ```powershell
+   $dir = "$env:LOCALAPPDATA\sycrOS"
+   Remove-Item "$([Environment]::GetFolderPath('Programs'))\sycrOS.lnk" -ErrorAction SilentlyContinue
+   $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+   [Environment]::SetEnvironmentVariable('Path', (($path -split ';' | Where-Object { $_ -and $_ -ne $dir }) -join ';'), 'User')
+   Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+   ```
+This removes the program, its downloaded files and the Start menu entry. If you only downloaded the
+`.zip`, delete the folder you unzipped.
+
+### Mac
+
+1. Open **Terminal**.
+2. Type these, pressing Enter after each line:
+   ```bash
+   sudo rm /usr/local/bin/sycros
+   rm -rf ~/Library/Caches/sycros
+   sudo rm -rf /var/root/Library/Caches/sycros
+   ```
+If you only downloaded the `.zip`, drag the unzipped `sycrOS` folder to the Trash.
+
+### Take sycrOS off a USB stick
+
+Do this **before** uninstalling if you want the stick back as a normal drive. It **erases the whole stick**, so copy
+your files off first.
+
+- In the app choose **Format a disk as exFAT**, or run `sycros format /dev/sdX --label Storage`.
+
+To remove only the Bootable Diagnostic and keep everything else: on the stick, delete the folder
+`sycrOS/diag`. Then open `ventoy/ventoy_grub.cfg` with a text editor, delete the lines from
+`# >>> sycrOS diagnostic` to `# <<< sycrOS diagnostic`, and save.
+
 ## The app
 
 Run `sycros` with nothing after it. It opens one centred panel in your terminal (arrow keys +
