@@ -234,14 +234,16 @@ disks, even when Windows or Linux on it no longer starts.
    first time it downloads the Linux kernel from Debian (about 105 MB) and checks its fingerprint.
    The files it puts on the stick take about 16 MB.
 2. Start the PC from the stick (usually F12, F9, F11 or Esc at power-on).
-3. In the sycrOS menu press **F6**, then choose **sycrOS Bootable Diagnostic**.
+3. In the sycrOS menu press **F6**, then choose **sycrOS Bootable Diagnostic**. If the stick has no ISO files,
+   the menu says "No ISO or supported IMG files found (Press enter to reboot)": do not press Enter, press F6.
 4. You get a short summary and a menu: **Full report**, **Restart**, **Shut down**. If you press nothing
    for 15 seconds, the report opens by itself and turns its pages.
 
 - It runs from memory. The computer's own disks are only read, never written.
 - It says which systems it finds on the disks (Windows, Linux, macOS, or locked with BitLocker).
-- **Secure Boot must be off.** With it on, the stick is stopped with "Security Violation". The boot
-  program offers a one-time key approval instead; that has not been tested with the diagnostic.
+- **Secure Boot must be off.** With it on, the whole stick (not only the diagnostic) is stopped with
+  "Security Violation" until Secure Boot is turned off or the boot program's key is approved once. The
+  key approval has not been tested with the diagnostic.
 - For 64-bit Intel/AMD PCs. Macs are not supported yet.
 - The kernel is Debian's own, unchanged, downloaded from Debian (GPLv2); sycrOS does not ship it.
 

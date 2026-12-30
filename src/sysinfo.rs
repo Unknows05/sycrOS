@@ -952,7 +952,7 @@ pub fn render(r: &Report) -> Vec<String> {
             let why = if d.kind.starts_with("USB") {
                 "health: not checked on removable sticks"
             } else {
-                if hosts::is_admin() { "health: this disk does not report it" } else { "health: not available (try admin rights)" }
+                if hosts::is_admin() { "health: sycrOS cannot read it for this disk yet" } else { "health: not available (try admin rights)" }
             };
             o.push(format!("    {why}"));
         } else {

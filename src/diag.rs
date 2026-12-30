@@ -267,8 +267,10 @@ mod linux {
             Ok(Ok(end)) => leave(end),
             _ => {
                 println!("\nThe diagnostic screen failed. The report:\n");
-                for line in sysinfo::render(&sysinfo::collect_diagnostic()) {
-                    println!("{line}");
+                // the report itself may be what failed: that must not end /init either
+                match std::panic::catch_unwind(|| sysinfo::render(&sysinfo::collect_diagnostic())) {
+                    Ok(lines) => lines.iter().for_each(|line| println!("{line}")),
+                    Err(_) => println!("The report could not be made on this computer."),
                 }
                 println!("\nPress Enter to shut down.");
                 let _ = std::io::stdin().read_line(&mut String::new());

@@ -354,6 +354,7 @@ pub(crate) fn run_cmd(cmd: Cmd) -> Result<()> {
             ui::say("\nDone. The Bootable Diagnostic is on the stick.");
             ui::say("To use it: start a PC from the stick, press F6 in the sycrOS menu, choose");
             ui::say("'sycrOS Bootable Diagnostic'. If it does not start, turn Secure Boot off.");
+            ui::say("(With no ISO files the menu says 'Press enter to reboot': press F6 instead.)");
             if !d.is_image {
                 ui::say(format!("Before unplugging the stick, use: sycros eject {disk}"));
             }
