@@ -4,6 +4,7 @@
 //! macOS DMG/ISO images become their own HFS+/APFS
 //! partitions that the Mac boot menu can start (installer or Recovery).
 
+pub mod diagimg;
 pub mod engine;
 pub mod gpt;
 pub mod hosts;

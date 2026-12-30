@@ -48,6 +48,7 @@ enum Action {
     Upgrade,
     SystemCheck,
     Format,
+    Diagnostic,
     Check,
     BuildImage,
     Disks,
@@ -66,6 +67,7 @@ fn home_items(latest: &Option<String>) -> Vec<(String, Action)> {
         ("Upgrade the boot files of a stick", Action::Upgrade),
         ("Check this computer (battery, parts, disks)", Action::SystemCheck),
         ("Format a disk as exFAT (Mac, Windows, Linux)", Action::Format),
+        ("Add the Bootable Diagnostic to a stick", Action::Diagnostic),
         ("Check a file (writes nothing)", Action::Check),
     ]
     .into_iter()
@@ -326,6 +328,12 @@ impl App {
                 }
                 let cmd = Cmd::Format { disk, label, size: None, yes: true, internal: self.flow.internal };
                 self.start("Formatting the disk", cmd);
+            }
+            Action::Diagnostic => {
+                if self.have_disk() {
+                    let cmd = Cmd::Diagnostic { disk: self.flow.disk.clone().unwrap_or_default(), program: None, internal: self.flow.internal };
+                    self.start("Adding the Bootable Diagnostic", cmd);
+                }
             }
             Action::Show => {
                 if self.have_disk() {
@@ -692,7 +700,8 @@ fn list_lines<'a>(items: &[String], sel: usize, width: usize, max_rows: usize) -
     let pad = " ".repeat(width.saturating_sub(widest) / 2);
     // In a short window only some rows fit: show the ones around the choice.
     let start = (sel + 1).saturating_sub(max_rows.max(1)).min(items.len().saturating_sub(max_rows.max(1)));
-    items
+    let end = (start + max_rows.max(1)).min(items.len());
+    let mut lines: Vec<Line> = items
         .iter()
         .enumerate()
         .skip(start)
@@ -705,7 +714,19 @@ fn list_lines<'a>(items: &[String], sel: usize, width: usize, max_rows: usize) -
                 Line::from(format!("{pad}  {text}"))
             }
         })
-        .collect()
+        .collect();
+    // say that there is more above or below
+    if start > 0 {
+        if let Some(first) = lines.first_mut() {
+            first.push_span(Span::styled("  ↑ more", dim()));
+        }
+    }
+    if end < items.len() {
+        if let Some(last) = lines.last_mut() {
+            last.push_span(Span::styled("  ↓ more", dim()));
+        }
+    }
+    lines
 }
 
 /// A picture of the stick: one coloured block per part, free space shaded.
@@ -1320,8 +1341,8 @@ mod tests {
         a.latest = Some("9.9.9".into());
         let text = screen(&a, 80, 30).join("\n");
         assert!(text.contains("New version 9.9.9") && text.contains("Update sycrOS to 9.9.9"), "{text}");
-        // and everything still fits in the smallest window the app opens in
-        assert!(screen(&a, MIN_W, MIN_H).join("\n").contains("Quit"));
+        // in the smallest window the list says there is more below (see the_list_scrolls_in_a_short_window)
+        assert!(screen(&a, MIN_W, MIN_H).join("\n").contains("↓ more"));
     }
 
     #[test]

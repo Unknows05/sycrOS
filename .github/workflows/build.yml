@@ -41,6 +41,17 @@ jobs:
           file $B | grep -q 'static' || { echo "not a static program"; exit 1; }
           $B --version
           $B disks
+      - name: Start the Bootable Diagnostic in a virtual machine
+        if: matrix.name == 'amd64'
+        run: |
+          sudo apt-get install -y qemu-system-x86
+          SYCROS_CACHE=$RUNNER_TEMP/cache target/${{ matrix.target }}/release/sycros diag --build
+          cd $RUNNER_TEMP
+          timeout 600 qemu-system-x86_64 -accel kvm -accel tcg -m 1024 -nographic -no-reboot \
+            -kernel cache/diag/vmlinuz -initrd cache/diag/initrd.gz \
+            -append "console=ttyS0 quiet loglevel=3 sycros.test=1 panic=5" | tee boot.txt
+          grep -q PROCESSOR boot.txt
+          grep -q SYCROS-TEST-DONE boot.txt
       - run: |
           mkdir -p pkg/sycros && cp target/${{ matrix.target }}/release/sycros README.md pkg/sycros/
           tar -C pkg -czf dist/sycros-linux-${{ matrix.name }}.tar.gz sycros

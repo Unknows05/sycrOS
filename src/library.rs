@@ -42,6 +42,26 @@ const BOOTABLE_EXT: [&str; 7] = [".iso", ".wim", ".img", ".vhd", ".vhdx", ".efi"
 
 const MAC_BEGIN: &str = "# >>> sycrOS macOS entries (generated, do not edit between these lines)";
 const MAC_END: &str = "# <<< sycrOS macOS entries";
+const DIAG_BEGIN: &str = "# >>> sycrOS diagnostic (generated, do not edit between these lines)";
+const DIAG_END: &str = "# <<< sycrOS diagnostic";
+/// Every extra menu needs a way back.
+const RETURN_ENTRY: &str = "menuentry '<-- Return to previous menu [Esc]' --class=vtoyret VTOY_RET {\n    echo 'Return ...'\n}\n";
+
+/// Add (or replace) the Bootable Diagnostic in the extra menu (F6). Other entries stay.
+pub fn write_diag_menu(root: &Path) -> Result<()> {
+    let path = root.join("ventoy/ventoy_grub.cfg");
+    let old = fs::read_to_string(&path).unwrap_or_default();
+    let re = Regex::new(&format!(r"(?s){}.*?{}\n?", regex::escape(DIAG_BEGIN), regex::escape(DIAG_END)))?;
+    let mut keep = re.replace_all(&old, "").to_string();
+    if !keep.contains("VTOY_RET") {
+        keep.push_str(RETURN_ENTRY);
+    }
+    let block = format!(
+        "{DIAG_BEGIN}\nmenuentry \"sycrOS Bootable Diagnostic (check this PC)\" --class=sycros {{\n    set root=(${{vtoydev}},gpt1)\n    linux /sycrOS/diag/vmlinuz quiet loglevel=3\n    initrd /sycrOS/diag/initrd.gz\n}}\n{DIAG_END}\n"
+    );
+    fs::write(&path, block + &keep)?;
+    Ok(())
+}
 
 fn win_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -254,7 +274,7 @@ pub fn write_mac_menu(root: &Path, slots: &[(usize, String, Fs)]) -> Result<()> 
         block.push('\n');
     }
     if !keep.contains("VTOY_RET") {
-        keep.push_str("menuentry '<-- Return to previous menu [Esc]' --class=vtoyret VTOY_RET {\n    echo 'Return ...'\n}\n");
+        keep.push_str(RETURN_ENTRY);
     }
     fs::write(&path, block + &keep)?;
     Ok(())

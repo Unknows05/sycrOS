@@ -84,6 +84,8 @@ pub struct Machine {
     pub bios: String,
     pub os: String,
     pub gpus: Vec<String>,
+    /// Systems found on the computer's disks (only filled by the Bootable Diagnostic).
+    pub found: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -171,6 +173,7 @@ pub fn collect_linux(root: &Path) -> Report {
         bios: [d("bios_vendor"), d("bios_version"), d("bios_date")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "),
         os: String::new(),
         gpus: vec![],
+        found: None,
     };
     machine.os = read(&root.join("etc/os-release"))
         .and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string())))
@@ -351,6 +354,135 @@ pub fn parse_smbios_memory_array(raw: &[u8]) -> Option<(u64, u32)> {
     let kb = w32(raw, 0x07)?;
     let max = if kb == 0x8000_0000 { w64(raw, 0x0F)? } else { kb as u64 * 1024 };
     Some((max, w16(raw, 0x0D)? as u32))
+}
+
+// ---- inside the Bootable Diagnostic ----------------------------------------
+/// The report when this program is all there is: no lsblk, lspci or other tools.
+pub fn collect_diagnostic() -> Report {
+    let mut r = collect_linux(Path::new("/"));
+    r.machine.os = String::new();
+    r.machine.gpus = gpus_from_sys(Path::new("/"));
+    let (disks, found) = disks_from_sys(Path::new("/"));
+    r.disks = disks;
+    r.machine.found = Some(found);
+    r
+}
+
+/// Graphics cards by their PCI class (0x03....), with the maker's name.
+pub fn gpus_from_sys(root: &Path) -> Vec<String> {
+    let dir = root.join("sys/bus/pci/devices");
+    let mut names: Vec<String> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    names.sort();
+    names
+        .iter()
+        .filter(|n| read(&dir.join(n).join("class")).is_some_and(|c| c.starts_with("0x03")))
+        .map(|n| {
+            let id = |f: &str| read(&dir.join(n).join(f)).unwrap_or_default().trim_start_matches("0x").to_string();
+            let maker = match id("vendor").as_str() {
+                "8086" => "Intel",
+                "10de" => "NVIDIA",
+                "1002" => "AMD",
+                "1234" => "QEMU",
+                "1af4" => "Virtio",
+                _ => "Unknown maker",
+            };
+            format!("{maker} graphics ({}:{})", id("vendor"), id("device"))
+        })
+        .collect()
+}
+
+/// Disks from /sys/block, and which systems are on the built-in ones. Disks are only read.
+fn disks_from_sys(root: &Path) -> (Vec<DiskCheck>, Vec<String>) {
+    let dir = root.join("sys/block");
+    let mut names: Vec<String> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    names.sort();
+    let (mut disks, mut found) = (vec![], vec![]);
+    for name in names {
+        if ["loop", "ram", "zram", "dm-", "sr", "fd", "md"].iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        let d = dir.join(&name);
+        let size = num(&d.join("size")).unwrap_or(0.0) as u64 * 512;
+        if size == 0 {
+            continue;
+        }
+        let usb = fs::canonicalize(&d).is_ok_and(|p| p.to_string_lossy().contains("/usb"));
+        let removable = usb || read(&d.join("removable")).as_deref() == Some("1");
+        let model = [read(&d.join("device/vendor")), read(&d.join("device/model"))]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.starts_with("0x") && s != "ATA")
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut c = DiskCheck { name: name.clone(), model, size, ..Default::default() };
+        c.kind = if name.starts_with("nvme") {
+            "NVMe SSD"
+        } else if removable {
+            "USB / removable"
+        } else if read(&d.join("queue/rotational")).as_deref() == Some("1") {
+            "hard disk"
+        } else {
+            "SSD"
+        }
+        .to_string();
+        let dev = format!("/dev/{name}");
+        if !removable {
+            linux_disk_health(&dev, &mut c);
+            if let Ok(mut t) = crate::rawdisk::Target::open(&dev, size, false, false) {
+                for s in systems_on(&mut t, size) {
+                    if !found.contains(&s) {
+                        found.push(s);
+                    }
+                }
+            }
+        }
+        disks.push(c);
+    }
+    (disks, found)
+}
+
+/// Which systems the partitions of one disk seem to hold. Reads the first bytes of each.
+pub fn systems_on(disk: &mut dyn crate::gpt::Disk, size: u64) -> Vec<String> {
+    let mut parts: Vec<u64> = vec![];
+    let mut windows_marks = false;
+    if let Ok(g) = crate::gpt::Gpt::read(disk, size / 512) {
+        let reserved = crate::gpt::Guid::parse("E3C9E316-0B5C-4DB8-817D-F92DF00215AE");
+        for (_, p) in g.partitions() {
+            windows_marks |= p.type_guid == reserved || p.type_guid == crate::gpt::EFI_SYSTEM;
+            parts.push(p.first.saturating_mul(512));
+        }
+    } else if let Ok(mbr) = disk.read_at(0, 512) {
+        if mbr.len() == 512 && mbr[510..] == [0x55, 0xAA] {
+            for e in mbr[446..510].chunks(16).filter(|e| e[4] != 0) {
+                windows_marks |= e[0] == 0x80; // marked as the one to start
+                parts.push(w32(e, 8).unwrap_or(0) as u64 * 512);
+            }
+        }
+    }
+    let mut out: Vec<String> = vec![];
+    for start in parts {
+        let Ok(h) = disk.read_at(start, 2048) else { continue };
+        let at = |o: usize, sig: &[u8]| h.get(o..o + sig.len()) == Some(sig);
+        let what = if at(3, b"-FVE-FS-") {
+            "Windows disk locked with BitLocker"
+        } else if at(3, b"NTFS    ") {
+            if windows_marks { "Windows" } else { "Windows-format files (NTFS)" }
+        } else if at(1080, &[0x53, 0xEF]) || at(0, b"XFSB") {
+            "Linux"
+        } else if at(0, b"LUKS\xba\xbe") {
+            "Linux (encrypted)"
+        } else if at(32, b"NXSB") || at(1024, b"H+") {
+            "macOS"
+        } else if disk.read_at(start + 0x10040, 8).is_ok_and(|m| m == b"_BHRfS_M") {
+            "Linux"
+        } else {
+            continue;
+        };
+        if !out.iter().any(|o| o == what) {
+            out.push(what.to_string());
+        }
+    }
+    out
 }
 
 // ---- disks (Linux and macOS) -----------------------------------------------
@@ -591,6 +723,7 @@ pub fn parse_windows(v: &Value) -> Report {
             bios: text(&v["Bios"]),
             os: text(&v["Os"]),
             gpus: list(&v["Gpus"]).into_iter().map(|g| text(&g["Name"])).filter(|s| !s.is_empty()).collect(),
+            found: None,
         },
         ..Default::default()
     };
@@ -754,6 +887,10 @@ pub fn render(r: &Report) -> Vec<String> {
     if !m.os.trim().is_empty() {
         o.push(row("System", m.os.trim()));
     }
+    if let Some(found) = &m.found {
+        let what = if found.is_empty() { "no system recognised on the disks".to_string() } else { found.join(", ") };
+        o.push(row("Found on disks", what));
+    }
 
     o.push(String::new());
     o.push("PROCESSOR".into());
@@ -815,7 +952,7 @@ pub fn render(r: &Report) -> Vec<String> {
             let why = if d.kind.starts_with("USB") {
                 "health: not checked on removable sticks"
             } else {
-                "health: not available (try admin rights)"
+                if hosts::is_admin() { "health: this disk does not report it" } else { "health: not available (try admin rights)" }
             };
             o.push(format!("    {why}"));
         } else {

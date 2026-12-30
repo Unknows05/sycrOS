@@ -549,3 +549,42 @@ fn format_refuses_a_disk_that_is_too_small_and_writes_nothing() {
     drop(d);
     assert!(fs::read(&img).unwrap().iter().all(|b| *b == 0x5A), "nothing may be written");
 }
+
+#[test]
+fn diagnostic_menu_entry_lives_next_to_the_mac_entries() {
+    let t = TempDir::new("diag-menu");
+    let root = t.0.as_path();
+    library::ensure_layout(root).unwrap();
+    library::write_diag_menu(root).unwrap();
+    library::write_diag_menu(root).unwrap(); // twice: still one entry
+    let cfg = || fs::read_to_string(root.join("ventoy/ventoy_grub.cfg")).unwrap();
+    assert_eq!(cfg().matches("Bootable Diagnostic").count(), 1);
+    assert_eq!(cfg().matches("VTOY_RET").count(), 1);
+    assert!(cfg().contains("linux /sycrOS/diag/vmlinuz") && cfg().contains("initrd /sycrOS/diag/initrd.gz"));
+    // adding and removing macOS sections must not lose it
+    library::write_mac_menu(root, &[(3, "Install macOS Test".into(), Fs::Hfs)]).unwrap();
+    assert!(cfg().contains("Install macOS Test") && cfg().contains("Bootable Diagnostic"));
+    library::write_mac_menu(root, &[]).unwrap();
+    assert!(!cfg().contains("Install macOS Test") && cfg().contains("Bootable Diagnostic"));
+}
+
+#[test]
+fn finds_the_system_on_a_disk_by_reading_it() {
+    let make = |sig: &[u8], at: usize, esp: bool| {
+        let total = (16 << 20) / 512;
+        let mut m = gpt::MemDisk(vec![0; 16 << 20]);
+        let mut g = gpt::Gpt::new(total);
+        if esp {
+            g.add(gpt::Partition::new(gpt::EFI_SYSTEM, 2048, 4095, 0, "EFI"), None).unwrap();
+        }
+        g.add(gpt::Partition::new(gpt::MS_BASIC_DATA, 4096, 8191, 0, "x"), None).unwrap();
+        g.write(&mut m).unwrap();
+        m.0[4096 * 512 + at..4096 * 512 + at + sig.len()].copy_from_slice(sig);
+        sycros::sysinfo::systems_on(&mut m, 16 << 20)
+    };
+    assert_eq!(make(b"NTFS    ", 3, true), ["Windows"]);
+    assert_eq!(make(b"NTFS    ", 3, false), ["Windows-format files (NTFS)"]);
+    assert_eq!(make(b"-FVE-FS-", 3, true), ["Windows disk locked with BitLocker"]);
+    assert_eq!(make(&[0x53, 0xEF], 1080, false), ["Linux"]);
+    assert_eq!(make(b"nothing", 0, true), Vec::<String>::new());
+}

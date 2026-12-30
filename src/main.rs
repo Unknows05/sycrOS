@@ -1,6 +1,8 @@
 //! sycros command line. With no arguments it opens the full-screen app (tui.rs),
 //! or the simple menu (menu.rs) with --simple or in a very small or basic terminal.
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod diag;
 mod menu;
 mod tui;
 
@@ -9,7 +11,7 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 use sycros::library::{self, OsKind};
 use sycros::rawdisk::human;
-use sycros::{engine, hosts, layout, macimg, sysinfo, ui, update, Result};
+use sycros::{diagimg, engine, hosts, layout, macimg, sysinfo, ui, update, Result};
 
 const EXAMPLES: &str = "\
 examples:
@@ -25,6 +27,7 @@ examples:
   sycros update                                 update sycrOS to the newest version
   sycros inspect Tahoe.iso                      what sycrOS sees inside a file
   sycros check                                  battery health, parts and disk health of this computer
+  sycros diagnostic /dev/sdb                    put the Bootable Diagnostic on a stick (F6 menu)
   sycros init stick.img --size 16G --mac-space 8G   build an image to flash later
 
 disk names:  Linux /dev/sdb   macOS /dev/disk4   Windows 2 (disk number)";
@@ -148,6 +151,23 @@ pub(crate) enum Cmd {
     Update,
     /// Show battery health, parts and disk health of this computer (writes nothing)
     Check,
+    /// Put the Bootable Diagnostic on a sycrOS stick: check a PC by starting it from the stick
+    Diagnostic {
+        disk: String,
+        /// Use this Linux sycros program inside (default: this one, or the released one)
+        #[arg(long)]
+        program: Option<String>,
+        /// Allow an internal disk, or one that seems to hold a computer's system
+        #[arg(long)]
+        internal: bool,
+    },
+    /// The diagnostic screen inside a running system (for testing)
+    #[command(hide = true)]
+    Diag {
+        /// Only build the boot files and say where they are (for automatic tests)
+        #[arg(long)]
+        build: bool,
+    },
     /// Show how sycrOS would use a file (writes nothing)
     Inspect {
         #[arg(required = true)]
@@ -324,6 +344,30 @@ pub(crate) fn run_cmd(cmd: Cmd) -> Result<()> {
             }
         }
 
+        Cmd::Diagnostic { disk, program, internal } => {
+            need_admin(&disk, internal)?;
+            let mut d = layout::Disk::open(&disk, None, true, internal)?;
+            layout::check_layout(&d.read_gpt()?)?; // before any download: it must be a sycrOS stick
+            let (kernel, initrd) = diagimg::build(program.as_deref())?;
+            let root = d.data_folder().ok_or("Could not mount the ISO partition.")?;
+            diagimg::install(&root, &kernel, &initrd)?;
+            ui::say("\nDone. The Bootable Diagnostic is on the stick.");
+            ui::say("To use it: start a PC from the stick, press F6 in the sycrOS menu, choose");
+            ui::say("'sycrOS Bootable Diagnostic'. If it does not start, turn Secure Boot off.");
+            if !d.is_image {
+                ui::say(format!("Before unplugging the stick, use: sycros eject {disk}"));
+            }
+        }
+
+        Cmd::Diag { build: true } => {
+            let (kernel, initrd) = diagimg::build(None)?;
+            ui::say(format!("{}\n{}", kernel.display(), initrd.display()));
+        }
+
+        Cmd::Diag { build: false } => {
+            diag::screen(false)?;
+        }
+
         Cmd::Add { disk, files, os_kind, name, workdir, internal } => {
             need_admin(&disk, internal)?;
             for f in &files {
@@ -469,6 +513,11 @@ pub(crate) fn run_cmd(cmd: Cmd) -> Result<()> {
 }
 
 fn main() {
+    // Started by the Linux kernel as /init: this is the Bootable Diagnostic.
+    #[cfg(target_os = "linux")]
+    if std::process::id() == 1 && std::env::args().next().is_some_and(|a| a == "/init") {
+        diag::init();
+    }
     let cli = Cli::parse();
     update::cleanup();
     let result = match cli.cmd {

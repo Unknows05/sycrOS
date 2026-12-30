@@ -112,7 +112,7 @@ fn download(url: &str, dest: &Path) -> Result<()> {
 }
 
 /// Download `asset` and its checksum list into `dir`; refuse a file that does not match.
-fn fetch_checked(base: &str, asset: &str, dir: &Path) -> Result<PathBuf> {
+pub(crate) fn fetch_checked(base: &str, asset: &str, dir: &Path) -> Result<PathBuf> {
     let sums_path = dir.join("SHA256SUMS");
     download(&format!("{base}/SHA256SUMS"), &sums_path)?;
     let sums = std::fs::read_to_string(&sums_path)?;

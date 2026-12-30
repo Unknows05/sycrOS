@@ -35,6 +35,7 @@ pub fn run() -> Result<()> {
         ("Upgrade the boot files of a stick", upgrade_stick),
         ("Check this computer (battery, parts, disks)", || run_cmd(Cmd::Check)),
         ("Format a disk as exFAT (Mac, Windows, Linux)", format_disk),
+        ("Add the Bootable Diagnostic to a stick", add_diagnostic),
         ("Check a file (writes nothing)", check_files),
     ];
     if !hosts::IS_WIN {
@@ -222,6 +223,11 @@ fn format_disk() -> Result<()> {
     let (disk, internal) = pick_disk("Which disk? (it will be ERASED)", true)?;
     let label = ask_disk_name()?;
     run_cmd(Cmd::Format { disk, label, size: None, yes: false, internal })
+}
+
+fn add_diagnostic() -> Result<()> {
+    let (disk, internal) = pick_disk("Which stick?", true)?;
+    run_cmd(Cmd::Diagnostic { disk, program: None, internal })
 }
 
 fn upgrade_stick() -> Result<()> {

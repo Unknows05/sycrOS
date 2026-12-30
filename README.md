@@ -137,7 +137,7 @@ Run `sycros` with nothing after it. It opens one centred panel in your terminal 
 Enter, Esc = back):
 
 ```
-                    ╭──────────────── sycrOS 0.3.3 ────────────────╮
+                    ╭──────────────── sycrOS 0.3.4 ────────────────╮
                     │        SanDisk 3.2Gen1  57.3 GB  sdb         │
                     │   ██████████████████████████░░░░░░░░░░░░░░   │
                     │   ■ sycrOS 23.3 GB  ■ boot 32.0 MB           │
@@ -224,6 +224,26 @@ sycros format /dev/sdc --label Storage       # Linux; Mac: /dev/disk4; Windows: 
   that is Ubuntu 22.04 and later; older ones need the `exfatprogs` package).
 - Some old TVs, car radios and game consoles read FAT32 only. Check what the device supports first.
 - For a Mac-only disk that Time Machine can use, Apple's own formats are better; this is for sharing between systems.
+
+### Bootable Diagnostic: check a PC that does not start
+
+Put it on your stick once, then start any PC from the stick to see its battery health, parts and
+disks, even when Windows or Linux on it no longer starts.
+
+1. In the app choose **Add the Bootable Diagnostic to a stick** (or `sycros diagnostic /dev/sdb`). The
+   first time it downloads the Linux kernel from Debian (about 105 MB) and checks its fingerprint.
+   The files it puts on the stick take about 16 MB.
+2. Start the PC from the stick (usually F12, F9, F11 or Esc at power-on).
+3. In the sycrOS menu press **F6**, then choose **sycrOS Bootable Diagnostic**.
+4. You get a short summary and a menu: **Full report**, **Restart**, **Shut down**. If you press nothing
+   for 15 seconds, the report opens by itself and turns its pages.
+
+- It runs from memory. The computer's own disks are only read, never written.
+- It says which systems it finds on the disks (Windows, Linux, macOS, or locked with BitLocker).
+- **Secure Boot must be off.** With it on, the stick is stopped with "Security Violation". The boot
+  program offers a one-time key approval instead; that has not been tested with the diagnostic.
+- For 64-bit Intel/AMD PCs. Macs are not supported yet.
+- The kernel is Debian's own, unchanged, downloaded from Debian (GPLv2); sycrOS does not ship it.
 
 ### Check this computer
 
@@ -322,6 +342,7 @@ so the Mac firmware treats it like a stick made with `createinstallmedia`.
 - **Check this computer** was run for real on one Linux laptop only (battery, processor, graphics, disk sizes). The memory-stick and NVMe-health reading is tested with made-up data, because those need admin rights. The Windows and Mac readers are tested with made-up answers and have never run on a real Windows or Mac computer (the Windows test machine on GitHub runs the Windows one for a real answer).
 - The Linux ARM program is built on GitHub's ARM machine, but has never been run by me on a real ARM computer.
 - To change the macOS space of a stick, you still have to prepare it again (this erases it).
+- The **Bootable Diagnostic** has been started only in virtual machines (old-style BIOS and UEFI start-up, from a stick image). It has not been started on a real PC yet. A virtual machine has no battery, so the battery reading there is untested inside the diagnostic.
 - **Format a disk as exFAT** was tested on image files on Linux (checked by Linux's exFAT checker, and a 4.5 GB file was written to one). On a real disk, and on real Windows and Mac computers, it is only run by GitHub's virtual machines, never by me on real hardware.
 - 4K-sector "native" disks are not supported (normal USB sticks use 512-byte sectors).
 
